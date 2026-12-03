@@ -88,6 +88,9 @@ config :mdns_lite,
     }
   ]
 
+# Firmware decryption keys, baked in at build time (see Chat.Firmware.Keys).
+config :chat, :firmware_keys_raw, System.get_env("BUCKITUP_FW_KEYS", "")
+
 # Import target specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.
 # Uncomment to use target specific configurations
