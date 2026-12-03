@@ -21,6 +21,7 @@ erl_crash.dump
 
 # Image files
 platform*.fw
+platform*.fw.enc
 platform*.img
 image.old.zip
 image*.zip
@@ -51,3 +52,6 @@ ctags
 /priv/test_media
 /priv/test_storage
 /.frontend_compiled
+
+# ExUnit @tag :tmp_dir
+/tmp/

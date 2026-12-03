@@ -18,6 +18,21 @@ $(error built_for_domain is missing or empty, put the target domain there (e.g. 
 endif
 version := "$(platform_version)___$(chat_version)___$(frontend_version).$(domain)"
 
+# Firmware release artifact (image, burn, zip). With BUCKITUP_FW_KEYS set the plain
+# image is encrypted (last key, or FW_KEY_ID=<id>) into platform.$(version).<key_id>.fw.enc;
+# unset/empty -> plain platform.$(version).fw as before. Keys are validated before
+# `mix firmware`, so a bad key fails fast.
+# Rotation: the release that introduces a new key must be encrypted with the previous one
+# (devices don't know the new key yet): FW_KEY_ID=<previous id> make image
+# upload / faster_burn_in always send the plain $(FW_PATH): fwup over ssh can't decrypt.
+FW_KEY_OPT = $(if $(FW_KEY_ID),--key-id $(FW_KEY_ID))
+fw_keys_check = if [ -n "$$BUCKITUP_FW_KEYS" ]; then mix firmware.encrypt --validate $(FW_KEY_OPT); fi
+fw_artifact = if [ -n "$$BUCKITUP_FW_KEYS" ]; then \
+		mix firmware.encrypt --in $(FW_PATH) --prefix platform.$(version) $(FW_KEY_OPT); \
+	else \
+		cp $(FW_PATH) platform.$(version).fw; \
+	fi
+
 nothing:
 	@echo  $(version)
 
@@ -80,23 +95,25 @@ burn:
 	make prepare_frontend
 	make prepare_chat
 	rm -f image.*.zip
-	rm -f platform.*.fw
+	rm -f platform.*.fw platform.*.fw.enc
 	rm -rf priv/admin_db_v2
 	rm -rf priv/db
+	$(fw_keys_check)
 	mix firmware
 	$(MAKE) upload HOST=$(HOST)
-	cp $(FW_PATH) platform.$(version).fw
+	$(fw_artifact)
 	make clean_chat
 
 image:
 	make prepare_frontend
 	make prepare_chat
 	rm -f image.*.zip
-	rm -f platform.*.fw
+	rm -f platform.*.fw platform.*.fw.enc
 	rm -rf priv/admin_db_v2
 	rm -rf priv/db
+	$(fw_keys_check)
 	mix firmware
-	cp _build/$(MIX_TARGET)_$(MIX_ENV)/nerves/images/platform.fw platform.$(version).fw
+	$(fw_artifact)
 	make clean_chat
 
 ssh:
@@ -134,11 +151,12 @@ await_restart:
 zip:
 	make prepare_frontend
 	make prepare_chat
+	$(fw_keys_check)
 	mix firmware.image
 	rm -f image.*.zip
-	rm -f platform.*.fw
+	rm -f platform.*.fw platform.*.fw.enc
 	zip image.$(version).zip platform.img
-	cp _build/$(MIX_TARGET)_$(MIX_ENV)/nerves/images/platform.fw platform.$(version).fw
+	$(fw_artifact)
 	make clean_chat
 
 card:
