@@ -122,7 +122,7 @@ without downloading.
 
 - `Platform.Tools.Fwup.upgrade/1` (uploaded binary) and `upgrade_from_file/1` (GitHub
   download): if the source is `Chat.Firmware.Crypt.encrypted?/1` → decrypt with
-  `Chat.Firmware.Keys.all/0` to `/data/platform.fw.dec`, run fwup on it, remove both files
+  `Chat.Firmware.Keys.all/0` to `/tmp/platform.fw.dec`, run fwup on it, remove both files
   on success and failure. Plain `.fw` unchanged.
 - Reasons (`:unknown_key`, `:corrupt`, …) surface to chat via
   `{:github_firmware_upgrade, {:error, reason}}` and the upload response.
@@ -148,9 +148,25 @@ Keys are never handed out (no standalone decrypt tool). Whoever needs a plain `.
   `platform.<version>.fw` as an attachment, then deletes file and token; otherwise 410.
   The unguessable single-use token is the authorization; tokens are created only from the
   admin LiveView.
-- Temp dir `config :chat, :firmware_tmp_dir` (platform: `/data`, `/tmp` is RAM on device).
+- Encrypted download in `:firmware_download_dir` (platform: `/data`), decrypted file in
+  `:firmware_tmp_dir` (platform: `/tmp`).
 - One decrypt at a time; temp files removed on every failure and on expiry.
 - Works on device and on server deploys alike.
+
+## Plain firmware at rest
+
+Decrypted firmware must never be left on persistent storage (power loss right after
+decryption):
+
+- Encrypted files may live in `/data`; decrypted files only in `/tmp`, which on the device
+  is tmpfs (`size=377664k` ≈ 369 MB, ~10% of 3.7 GB RAM on RPi4; firmware ≈ 105 MB) and
+  is wiped on power loss.
+- Before decrypting, check tmp free space ≥ encrypted size + 20 MB (room for
+  `/tmp/pg_run` etc.); otherwise fail with `:no_tmp_space`.
+- Startup sweep (platform and chat) removes leftover firmware temp files — covers crashes
+  without reboot and disk-backed tmp dirs on servers.
+- Note: whoever holds the device already has the keys and the running firmware in plain
+  form; this is hygiene, not a hard boundary.
 
 ## Rollout
 
