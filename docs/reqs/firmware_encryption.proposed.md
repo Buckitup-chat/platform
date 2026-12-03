@@ -135,21 +135,22 @@ without downloading.
 - `FirmwareUpgradeForm`: `accept: ~w(.fw .enc)` (LiveView checks the last extension).
 - Error texts for `unknown_key` / `corrupt`.
 
-### 7. Decrypt tool for QA / non-technical users (platform)
+### 7. Download decrypted firmware from the admin panel (chat)
 
-- One self-contained file `platform/tools/fw-decrypt.html` (no build, no deps, works
-  offline from disk — `file://` is a secure context, so WebCrypto is available).
-- Drop a `.fw.enc`, paste a key → reads the header, checks key id matches the pasted key
-  (`sha256` via WebCrypto), decrypts chunk by chunk with `crypto.subtle.decrypt`
-  (`AES-GCM`, `iv` = blob nonce, `additionalData` = same AAD as above), offers
-  `platform.<version>.fw` for download. Progress bar; clear errors (wrong key, corrupt,
-  truncated, not a BKFW file).
-- Reads via `File.slice`, so 100+ MB files don't load at once; output assembled as a
-  `Blob` from decrypted parts.
-- Nothing leaves the browser.
-- Attached to each GitHub release as an asset next to the `.fw.enc`.
-- Same test vectors as `Chat.Firmware.Crypt` (a fixture `.fw.enc` + key committed under
-  `test/fixtures`), checked manually in Chrome and Firefox.
+Keys are never handed out (no standalone decrypt tool). Whoever needs a plain `.fw`
+(QA, burning a card) gets it from the admin panel:
+
+- `GithubFirmwareUpgradeForm`: "Download decrypted" next to "Upgrade" for the selected
+  release.
+- `Chat.Firmware.Download` fetches the `.fw.enc`, decrypts it with `Chat.Firmware.Keys`,
+  deletes the encrypted file and registers a single-use token (ETS, 10 min).
+- `GET /admin/firmware/:token` (`ChatWeb.FirmwareDownloadController`) sends
+  `platform.<version>.fw` as an attachment, then deletes file and token; otherwise 410.
+  The unguessable single-use token is the authorization; tokens are created only from the
+  admin LiveView.
+- Temp dir `config :chat, :firmware_tmp_dir` (platform: `/data`, `/tmp` is RAM on device).
+- One decrypt at a time; temp files removed on every failure and on expiry.
+- Works on device and on server deploys alike.
 
 ## Rollout
 
@@ -177,3 +178,4 @@ without downloading.
 - Fwup: encrypted source decrypted then passed to fwup (Rewire); temp files removed on
   success and failure; plain source untouched.
 - Chat forms: asset filter / preference / unknown key hidden.
+- Decrypted download: single use, expiry, cleanup, errors.
