@@ -37,15 +37,20 @@ output unchanged).
   header and file name; never reveals the key.
 - Keys never go to git.
 
-## Build-time injection
+## Key configuration
 
-- `BUCKITUP_FW_KEYS` — comma-separated hex keys. `platform/config/target.exs` reads it
-  into `config :chat, :firmware_keys_raw, "<string>"` (only firmware builds carry keys).
-- `Chat.Firmware.Keys` parses it with `Application.compile_env/3`; an invalid entry
-  (not 64 hex chars) raises at compile time → build fails with a clear message.
-- All listed keys are compiled in → the device can decrypt releases made with any of them.
-  Rotation: ship the new key alongside old ones, later encrypt with it.
-- Empty / unset → no keys; device accepts only plain `.fw`.
+Keys are read from `config :chat, :firmware_keys_raw` **at runtime**
+(`Application.get_env`), not `compile_env`:
+
+- **Firmware**: `platform/config/target.exs` sets it from `BUCKITUP_FW_KEYS` during
+  `mix firmware`; the value lands in the release `sys.config`. Platform config is
+  re-evaluated on every firmware build, so adding a key needs no chat recompile.
+- **Server deploys**: `chat/config/runtime.exs` sets it from `BUCKITUP_FW_KEYS` at boot
+  (only when the env var is set).
+- `Chat.Firmware.Keys.validate!/0` runs in `Chat.Application.start/2`; an invalid entry
+  (not 64 hex chars) stops the app with a clear message. `make encrypted_image` /
+  `mix firmware.encrypt` validate the env before building.
+- Empty / unset → no keys; only plain `.fw` accepted.
 - Tests configure `:firmware_keys_raw` in `chat/config/test.exs`.
 
 ## File format (`.fw.enc`)
@@ -92,9 +97,10 @@ without downloading.
 
 ### 3. `Chat.Firmware.Keys` (chat) + platform config
 
-- `all/0` (raw 32-byte keys), `ids/0`, `known?(key_id)`, `parse!/1` (used by
-  compile_env and tests).
-- `platform/config/target.exs` sets `:firmware_keys_raw` from `BUCKITUP_FW_KEYS`.
+- `all/0` (raw 32-byte keys, runtime `get_env`), `ids/0`, `known?(key_id)`, `parse!/1`,
+  `key_id/1`, `validate!/0` (boot).
+- `platform/config/target.exs` (firmware) and `chat/config/runtime.exs` (server) set
+  `:firmware_keys_raw` from `BUCKITUP_FW_KEYS`.
 
 ### 4. Build tooling (platform)
 
@@ -153,11 +159,8 @@ without downloading.
 - The release that introduces a new key must be encrypted with the previous key
   (`mix firmware.encrypt --key-id <previous>`), because devices in the field don't know
   the new one yet. From the next release on, the default (last key) is fine.
-- Changing `BUCKITUP_FW_KEYS` requires recompiling chat (`compile_env`); platform's
-  `prepare_chat` skips rebuilds when chat's git hash is unchanged, so a new key would be
-  silently missing from the firmware. `prepare_chat` therefore adds the key
-  ids (computed with `elixir -e`, same as `Keys.key_id/1`) to the `.chat_compiled` stamp —
-  ids only, never keys.
+- Changing `BUCKITUP_FW_KEYS` needs only a new `mix firmware` (runtime config) — no chat
+  recompile.
 
 ## Testing
 
