@@ -51,8 +51,8 @@ Keys are read from `config :chat, :firmware_keys_raw` **at runtime**
 - **Server deploys**: `chat/config/runtime.exs` sets it from `BUCKITUP_FW_KEYS` at boot
   (only when the env var is set).
 - `Chat.Firmware.Keys.validate!/0` runs in `Chat.Application.start/2`; an invalid entry
-  (not 64 hex chars) stops the app with a clear message. `make encrypted_image` /
-  `mix firmware.encrypt` validate the env before building.
+  (not 64 hex chars) stops the app with a clear message. `mix firmware.encrypt` and the
+  `image`/`burn`/`zip` make targets validate the env before `mix firmware`.
 - Empty / unset → no keys; only plain `.fw` accepted.
 - Tests configure `:firmware_keys_raw` in `chat/config/test.exs`.
 
@@ -113,8 +113,10 @@ without downloading.
   writes `platform.<version>.<key_id>.fw.enc`.
 - `mix firmware.decrypt <file.fw.enc>` — dev counterpart using keys from
   `BUCKITUP_FW_KEYS`.
-- Makefile target `encrypted_image`: `image` + `mix firmware.encrypt`; removes stale
-  `platform.*.fw.enc`.
+- No new make targets. `image`, `burn`, `zip` use `BUCKITUP_FW_KEYS`: set → artifact is
+  `platform.$(version).<key_id>.fw.enc` (last key, or `FW_KEY_ID=<id>`); unset → plain
+  `platform.$(version).fw` as today. Stale `platform.*.fw.enc` removed with the `.fw` ones.
+- `upload` / `burn*` keep sending the plain `_build/.../platform.fw` over ssh.
 
 ### 5. Device decryption in upgrade path (platform)
 
@@ -160,7 +162,7 @@ without downloading.
 - Keys are only ever **appended**; old keys stay forever (needed to decrypt old
   releases on burn and for QA).
 - The release that introduces a new key must be encrypted with the previous key
-  (`mix firmware.encrypt --key-id <previous>`), because devices in the field don't know
+  (`FW_KEY_ID=<previous> make image`), because devices in the field don't know
   the new one yet. From the next release on, the default (last key) is fine.
 - Changing `BUCKITUP_FW_KEYS` needs only a new `mix firmware` (runtime config) — no chat
   recompile.
