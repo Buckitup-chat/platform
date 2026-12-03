@@ -9,6 +9,7 @@ defmodule Platform.Application do
   @impl true
   def start(_type, _args) do
     inject_on_start()
+    Platform.Firmware.Source.sweep()
 
     children =
       [
