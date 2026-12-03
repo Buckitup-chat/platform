@@ -35,6 +35,9 @@ output unchanged).
 - A key is 32 random bytes, hex-encoded (64 chars). Generated with `mix firmware.gen_key`.
 - **Key id** = first 6 hex chars of `sha256(raw_key_bytes)`, lowercase. Used in the file
   header and file name; never reveals the key.
+- Key ids must be unique within the configured list (24-bit ids can collide):
+  `Keys.validate!/0` and `mix firmware.encrypt` reject duplicates; `mix firmware.gen_key`
+  regenerates until the id is new.
 - Keys never go to git.
 
 ## Key configuration
