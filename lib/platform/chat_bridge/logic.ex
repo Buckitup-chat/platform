@@ -92,7 +92,7 @@ defmodule Platform.ChatBridge.Logic do
   def upgrade_firmware(binary) do
     case Fwup.upgrade(binary) do
       :ok -> :firmware_upgraded
-      _ -> error(:firmware_upgrade_failed)
+      {:error, reason} -> {:firmware_upgrade, {:error, reason}}
     end
   end
 

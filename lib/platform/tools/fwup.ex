@@ -1,50 +1,44 @@
 defmodule Platform.Tools.Fwup do
-  @moduledoc "fwup tasks"
+  @moduledoc """
+  fwup tasks. Encrypted firmware is decrypted to tmpfs first (`Platform.Firmware.Source`);
+  the source and the decrypted file are removed on success and on every failure.
+  """
 
   use Toolbox.OriginLog
 
   alias Nerves.Runtime.KV
-
-  @firmware_source_path "/data/platform.fw"
+  alias Platform.Firmware.Source
 
   def upgrade(binary) do
-    prepare_source(binary)
-
-    case run_upgrade() do
-      {_, 0} ->
-        log("firmware upgrade succeeded", :debug)
-
-        schedule_source_cleanup_and_reboot()
-        :ok
-
-      {output, status} ->
-        log(
-          "firmware upgrade failed with status #{status}. Error output: #{output}",
-          :debug
-        )
-
-        schedule_source_cleanup()
-        :error
-    end
+    Source.source_path()
+    |> tap(&File.write!(&1, binary))
+    |> upgrade_from_file()
   end
 
   def upgrade_from_file(path) do
-    case run_upgrade(path) do
-      {_, 0} ->
-        log("firmware upgrade succeeded", :debug)
-        schedule_source_cleanup_and_reboot(path)
-        :ok
+    path
+    |> apply_firmware()
+    |> tap(fn _ -> Source.sweep([path, Source.dec_path()]) end)
+    |> tap(&report_result/1)
+  end
+
+  defp apply_firmware(path) do
+    with {:ok, fw_path} <- Source.prepare(path),
+         {_, 0} <- run_upgrade(fw_path) do
+      :ok
+    else
+      {:error, _} = error ->
+        error
 
       {output, status} ->
-        log("firmware upgrade failed with status #{status}. Error output: #{output}", :debug)
-        schedule_source_cleanup(path)
+        ["fwup exited with status ", to_string(status), ". Error output: ", output]
+        |> log(:debug)
+
         {:error, :upgrade_failed}
     end
   end
 
-  defp prepare_source(binary), do: File.write!(@firmware_source_path, binary)
-
-  defp run_upgrade(path \\ @firmware_source_path) do
+  defp run_upgrade(path) do
     System.cmd("sh", [
       "-c",
       "fwup -i #{path} --apply --task upgrade " <>
@@ -52,16 +46,21 @@ defmodule Platform.Tools.Fwup do
     ])
   end
 
-  defp schedule_source_cleanup_and_reboot(path \\ @firmware_source_path) do
+  defp report_result(result) do
+    case result do
+      :ok ->
+        "firmware upgrade succeeded" |> log(:debug)
+        schedule_reboot()
+
+      {:error, reason} ->
+        ["firmware upgrade failed: ", inspect(reason)] |> log(:debug)
+    end
+  end
+
+  defp schedule_reboot do
     spawn(fn ->
       :timer.sleep(1000)
-      cleanup_source(path)
       Nerves.Runtime.reboot()
     end)
   end
-
-  defp schedule_source_cleanup(path \\ @firmware_source_path),
-    do: spawn(fn -> cleanup_source(path) end)
-
-  defp cleanup_source(path), do: File.rm!(path)
 end
