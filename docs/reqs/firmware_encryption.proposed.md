@@ -93,7 +93,8 @@ without downloading.
 - `key_id(key)` → 6-char hex.
 - `encrypt_file(src, dst, key, opts)` — streaming, chunked.
 - `decrypt_file(src, dst, keys)` — streaming; picks key by header `key_id`; returns
-  `{:ok, dst}` or `{:error, :bad_magic | :unsupported_version | {:unknown_key, id} | :corrupt | :truncated}`.
+  `{:ok, dst}` or `{:error, :bad_magic | :unsupported_version | {:unknown_key, id} | :corrupt | :truncated | {:write_failed, posix}}`;
+  `dst` is removed on any error.
 - `encrypted?(path)` — magic check.
 - `parse_asset_name(name)` → `{:ok, %{version, key_id}}` | `:error`.
 - Pure, keys passed in.
@@ -167,7 +168,10 @@ decryption):
   is tmpfs (`size=377664k` ≈ 369 MB, ~10% of 3.7 GB RAM on RPi4; firmware ≈ 105 MB) and
   is wiped on power loss.
 - Before decrypting, check tmp free space ≥ encrypted size + 20 MB (room for
-  `/tmp/pg_run` etc.); otherwise fail with `:no_tmp_space`.
+  `/tmp/pg_run` etc.); otherwise fail with `:no_tmp_space`. If free space can't be read
+  (`df` fails), skip the check: running out of space then surfaces as a write error while
+  decrypting (`{:write_failed, :enospc}`, reported as `:no_tmp_space`), and the partial
+  decrypted file is removed.
 - Startup sweep (platform and chat) removes leftover firmware temp files — covers crashes
   without reboot and disk-backed tmp dirs on servers.
 - Note: whoever holds the device already has the keys and the running firmware in plain

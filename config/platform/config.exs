@@ -24,7 +24,8 @@ config :chat,
 
 config :mime, :types, %{
   "text/plain" => ["social_part", "data"],
-  "application/zip" => ["fw"]
+  "application/zip" => ["fw"],
+  "application/x-buckitup-fw-enc" => ["enc"]
 }
 
 # Uncomment the following line to enable db writing logging
