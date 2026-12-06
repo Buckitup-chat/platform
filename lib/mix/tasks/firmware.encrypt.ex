@@ -3,11 +3,13 @@ defmodule Mix.Tasks.Firmware.Encrypt do
   @moduledoc """
   Encrypts a firmware image with a key from `BUCKITUP_FW_KEYS`.
 
-      mix firmware.encrypt [--key-id ID] [--in PATH] [--prefix NAME | --out PATH] [--validate]
+      mix firmware.encrypt [--key-id ID] [--in PATH] [--prefix NAME [--ext EXT] | --out PATH] [--validate]
 
     * `--key-id` — key to use; defaults to the **last** key in `BUCKITUP_FW_KEYS`
     * `--in` — plain firmware; defaults to `_build/<target>_<env>/nerves/images/platform.fw`
-    * `--prefix` — output is `<NAME>.<key_id>.fw.enc`; defaults to `platform`
+    * `--prefix` — output is `<NAME>.<key_id>.<EXT>.enc`; defaults to `platform`
+    * `--ext` — extension of the plain file kept in the output name; defaults to `fw`
+      (`make zip` encrypts the SD card image archive with `--ext zip`)
     * `--out` — exact output path, overrides `--prefix`
     * `--validate` — only check the keys and `--key-id`, print the id, write nothing
 
@@ -23,7 +25,14 @@ defmodule Mix.Tasks.Firmware.Encrypt do
   alias Chat.Firmware.Keys
   alias Platform.Firmware.BuildKeys
 
-  @switches [key_id: :string, in: :string, out: :string, prefix: :string, validate: :boolean]
+  @switches [
+    key_id: :string,
+    in: :string,
+    out: :string,
+    prefix: :string,
+    ext: :string,
+    validate: :boolean
+  ]
 
   @impl Mix.Task
   def run(args) do
@@ -44,7 +53,7 @@ defmodule Mix.Tasks.Firmware.Encrypt do
 
   defp encrypt(opts, key, id) do
     src = opts[:in] || default_input()
-    dst = opts[:out] || "#{opts[:prefix] || "platform"}.#{id}.fw.enc"
+    dst = opts[:out] || "#{opts[:prefix] || "platform"}.#{id}.#{opts[:ext] || "fw"}.enc"
 
     if !File.regular?(src), do: Mix.raise("firmware not found: #{src}")
 

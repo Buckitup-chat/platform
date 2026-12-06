@@ -6,7 +6,8 @@ defmodule Mix.Tasks.Firmware.Decrypt do
       mix firmware.decrypt <file.fw.enc> [--out PATH]
 
   The key is picked by the id in the file header. `--out` defaults to the input name
-  without the key id and `.enc`: `platform.<version>.<id>.fw.enc` → `platform.<version>.fw`.
+  without the key id and `.enc`: `platform.<version>.<id>.fw.enc` → `platform.<version>.fw`,
+  `image.<version>.<id>.zip.enc` → `image.<version>.zip`.
   """
 
   use Mix.Task
@@ -38,8 +39,8 @@ defmodule Mix.Tasks.Firmware.Decrypt do
 
   defp plain_name(src) do
     cond do
-      src =~ ~r/\.[0-9a-f]{6}\.fw\.enc$/ ->
-        String.replace(src, ~r/\.[0-9a-f]{6}\.fw\.enc$/, ".fw")
+      src =~ ~r/\.[0-9a-f]{6}\.\w+\.enc$/ ->
+        String.replace(src, ~r/\.[0-9a-f]{6}\.(\w+)\.enc$/, ".\\1")
 
       String.ends_with?(src, ".enc") ->
         String.replace_suffix(src, ".enc", "")

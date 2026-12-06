@@ -25,12 +25,25 @@ version := "$(platform_version)___$(chat_version)___$(frontend_version).$(domain
 # Rotation: the release that introduces a new key must be encrypted with the previous one
 # (devices don't know the new key yet): FW_KEY_ID=<previous id> make image
 # upload / faster_burn_in always send the plain $(FW_PATH): fwup over ssh can't decrypt.
+# FW_KEY_ID without BUCKITUP_FW_KEYS fails: an encrypted release was meant.
+# `zip` with keys: the SD card image carries the keys in its sys.config, so the archive is
+# encrypted too (same key) into image.$(version).<key_id>.zip.enc and the plain zip removed;
+# `mix firmware.decrypt` restores image.$(version).zip.
 FW_KEY_OPT = $(if $(FW_KEY_ID),--key-id $(FW_KEY_ID))
-fw_keys_check = if [ -n "$$BUCKITUP_FW_KEYS" ]; then mix firmware.encrypt --validate $(FW_KEY_OPT); fi
+fw_keys_check = if [ -n "$$BUCKITUP_FW_KEYS" ]; then \
+		mix firmware.encrypt --validate $(FW_KEY_OPT); \
+	elif [ -n "$(FW_KEY_ID)" ]; then \
+		echo "FW_KEY_ID=$(FW_KEY_ID) is set but BUCKITUP_FW_KEYS is empty" >&2; exit 1; \
+	fi
 fw_artifact = if [ -n "$$BUCKITUP_FW_KEYS" ]; then \
 		mix firmware.encrypt --in $(FW_PATH) --prefix platform.$(version) $(FW_KEY_OPT); \
 	else \
 		cp $(FW_PATH) platform.$(version).fw; \
+	fi
+image_zip_artifact = zip image.$(version).zip platform.img && \
+	if [ -n "$$BUCKITUP_FW_KEYS" ]; then \
+		mix firmware.encrypt --in image.$(version).zip --prefix image.$(version) --ext zip $(FW_KEY_OPT) \
+			&& rm image.$(version).zip; \
 	fi
 
 nothing:
@@ -94,7 +107,7 @@ full_burn_in: prepare_frontend prepare_chat faster_burn_in clean_chat faster_ssh
 burn:
 	make prepare_frontend
 	make prepare_chat
-	rm -f image.*.zip
+	rm -f image.*.zip image.*.zip.enc
 	rm -f platform.*.fw platform.*.fw.enc
 	rm -rf priv/admin_db_v2
 	rm -rf priv/db
@@ -107,7 +120,7 @@ burn:
 image:
 	make prepare_frontend
 	make prepare_chat
-	rm -f image.*.zip
+	rm -f image.*.zip image.*.zip.enc
 	rm -f platform.*.fw platform.*.fw.enc
 	rm -rf priv/admin_db_v2
 	rm -rf priv/db
@@ -153,9 +166,9 @@ zip:
 	make prepare_chat
 	$(fw_keys_check)
 	mix firmware.image
-	rm -f image.*.zip
+	rm -f image.*.zip image.*.zip.enc
 	rm -f platform.*.fw platform.*.fw.enc
-	zip image.$(version).zip platform.img
+	$(image_zip_artifact)
 	$(fw_artifact)
 	make clean_chat
 

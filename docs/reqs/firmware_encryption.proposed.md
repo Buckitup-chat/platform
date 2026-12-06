@@ -116,6 +116,11 @@ without downloading.
 - No new make targets. `image`, `burn`, `zip` use `BUCKITUP_FW_KEYS`: set → artifact is
   `platform.$(version).<key_id>.fw.enc` (last key, or `FW_KEY_ID=<id>`); unset → plain
   `platform.$(version).fw` as today. Stale `platform.*.fw.enc` removed with the `.fw` ones.
+  `FW_KEY_ID` without `BUCKITUP_FW_KEYS` fails the build (an encrypted release was meant).
+- `zip` with keys set: the SD card image carries the keys in its `sys.config`, so the
+  archive is encrypted with the same key (`mix firmware.encrypt --ext zip`) into
+  `image.$(version).<key_id>.zip.enc` and the plain zip is removed; `mix firmware.decrypt`
+  restores `image.$(version).zip`. Unset → plain `image.$(version).zip` as today.
 - `upload` / `burn*` keep sending the plain `_build/.../platform.fw` over ssh.
 
 ### 5. Device decryption in upgrade path (platform)

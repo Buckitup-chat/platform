@@ -25,6 +25,7 @@ platform*.fw.enc
 platform*.img
 image.old.zip
 image*.zip
+image*.zip.enc
 
 built_for_domain
 # Build cache

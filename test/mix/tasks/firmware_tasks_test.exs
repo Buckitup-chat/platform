@@ -31,6 +31,17 @@ defmodule Mix.Tasks.FirmwareTasksTest do
     assert File.read!(plain) == dir |> Path.join("platform.1.2.3.fw") |> File.read!()
   end
 
+  test "--ext names the output and decrypt restores the original extension", %{tmp_dir: dir} do
+    plain = dir |> Path.join("image.1.2.3.zip") |> tap(&File.write!(&1, "sd card image"))
+    use_keys([@key_a])
+
+    Encrypt.run(~w(--in #{plain} --prefix #{dir}/image.1.2.3 --ext zip))
+    File.rm!(plain)
+
+    Decrypt.run([Path.join(dir, "image.1.2.3.#{id(@key_a)}.zip.enc")])
+    assert "sd card image" == File.read!(plain)
+  end
+
   test "--key-id picks that key", %{tmp_dir: dir} do
     plain = write_firmware(dir)
     use_keys([@key_a, @key_b])
