@@ -1,7 +1,8 @@
 # Encrypted Firmware Releases
 
-**Status**: Proposed
+**Status**: Done
 **Created**: 2026-12-03
+**Completed**: 2026-12-06
 
 ## Goal
 
@@ -192,6 +193,22 @@ decryption):
   the new one yet. From the next release on, the default (last key) is fine.
 - Changing `BUCKITUP_FW_KEYS` needs only a new `mix firmware` (runtime config) — no chat
   recompile.
+
+## Implementation
+
+Issues: Buckitup-chat/chat#967–#974 (label `spec:firmware-encryption`).
+
+| Part | PR | Main modules |
+|---|---|---|
+| AAD in EnigmaPq | chat#976 | `EnigmaPq.aes_gcm_encrypt/3`, `aes_gcm_decrypt/3` |
+| Keys | chat#975 | `Chat.Firmware.Keys`, `Chat.Firmware.KeyId` |
+| Format | chat#978 | `Chat.Firmware.Crypt`, `Chat.Firmware.Crypt.Format` |
+| Decrypt write errors | chat#988 | `Chat.Firmware.Crypt`; tmp space via `Chat.Db.Maintenance.path_available` |
+| Build tooling | platform#126 | `Platform.Firmware.BuildKeys`, `mix firmware.gen_key/encrypt/decrypt` |
+| Device decryption | platform#127 | `Platform.Firmware.Source`, `Platform.Tools.Fwup` |
+| Server runtime keys | chat#979 | `chat/config/runtime.exs` |
+| Admin UI | chat#980 | `GithubFirmwareUpgradeForm`, `GithubFirmwareReleases`, `FirmwareUpgradeForm`, `FirmwareError` |
+| Decrypted download | chat#981 | `Chat.Firmware.Download`, `Chat.Firmware.DownloadTokens`, `ChatWeb.FirmwareDownloadController`, `GithubFirmwareDecryptedDownload` |
 
 ## Testing
 
