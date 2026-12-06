@@ -9,15 +9,15 @@ defmodule Platform.Firmware.SourceTest do
   @other_key :binary.copy(<<7>>, 32)
 
   defmodule DiskFullMock do
-    def available(_path), do: {:ok, 0}
+    def path_available(_path), do: {:ok, 0}
   end
 
   defmodule DiskErrorMock do
-    def available(_path), do: {:error, :df_failed}
+    def path_available(_path), do: {:error, :df_failed}
   end
 
-  rewire(Source, Disk: DiskFullMock, as: FullTmpSource)
-  rewire(Source, Disk: DiskErrorMock, as: NoDfSource)
+  rewire(Source, Maintenance: DiskFullMock, as: FullTmpSource)
+  rewire(Source, Maintenance: DiskErrorMock, as: NoDfSource)
 
   @moduletag :tmp_dir
 

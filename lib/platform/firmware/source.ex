@@ -8,9 +8,9 @@ defmodule Platform.Firmware.Source do
 
   use Toolbox.OriginLog
 
+  alias Chat.Db.Maintenance
   alias Chat.Firmware.Crypt
   alias Chat.Firmware.Crypt.Format
-  alias Chat.Firmware.Disk
   alias Chat.Firmware.Keys
 
   @dec_path "/tmp/platform.fw.dec"
@@ -45,7 +45,7 @@ defmodule Platform.Firmware.Source do
   defp check_tmp_space(path, dec_path) do
     needed = File.stat!(path).size + @tmp_margin
 
-    case dec_path |> Path.dirname() |> Disk.available() do
+    case dec_path |> Path.dirname() |> Maintenance.path_available() do
       {:ok, available} when available < needed -> {:error, :no_tmp_space}
       _ -> :ok
     end
