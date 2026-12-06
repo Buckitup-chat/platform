@@ -30,6 +30,7 @@ defmodule Platform.Firmware.Source do
         path
         |> Crypt.decrypt_file(dec_path, Keyword.get_lazy(opts, :keys, &Keys.all/0))
         |> tap(&log_failure(&1, path))
+        |> tmp_full_as_no_space()
       end
     else
       {:ok, path}
@@ -40,6 +41,7 @@ defmodule Platform.Firmware.Source do
   @spec sweep([Path.t()]) :: :ok
   def sweep(paths \\ [@dec_path, @source_path]), do: Enum.each(paths, &File.rm/1)
 
+  # `df` failing skips the check: a full tmp then shows up as a write error while decrypting.
   defp check_tmp_space(path, dec_path) do
     needed = File.stat!(path).size + @tmp_margin
 
@@ -48,6 +50,9 @@ defmodule Platform.Firmware.Source do
       _ -> :ok
     end
   end
+
+  defp tmp_full_as_no_space({:error, {:write_failed, :enospc}}), do: {:error, :no_tmp_space}
+  defp tmp_full_as_no_space(result), do: result
 
   defp log_failure({:ok, _}, _path), do: :ok
 

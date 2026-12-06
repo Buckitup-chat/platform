@@ -13,13 +13,16 @@ defmodule Platform.Tools.Fwup do
     Source.source_path()
     |> tap(&File.write!(&1, binary))
     |> upgrade_from_file()
+  after
+    Source.sweep()
   end
 
   def upgrade_from_file(path) do
     path
     |> apply_firmware()
-    |> tap(fn _ -> Source.sweep([path, Source.dec_path()]) end)
     |> tap(&report_result/1)
+  after
+    Source.sweep([path, Source.dec_path()])
   end
 
   defp apply_firmware(path) do

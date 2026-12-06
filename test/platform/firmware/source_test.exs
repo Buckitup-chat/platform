@@ -12,7 +12,12 @@ defmodule Platform.Firmware.SourceTest do
     def available(_path), do: {:ok, 0}
   end
 
+  defmodule DiskErrorMock do
+    def available(_path), do: {:error, :df_failed}
+  end
+
   rewire(Source, Disk: DiskFullMock, as: FullTmpSource)
+  rewire(Source, Disk: DiskErrorMock, as: NoDfSource)
 
   @moduletag :tmp_dir
 
@@ -56,6 +61,20 @@ defmodule Platform.Firmware.SourceTest do
              FullTmpSource.prepare(enc, dec_path: dec(dir), keys: [firmware_key()])
 
     refute File.exists?(dec(dir))
+  end
+
+  test "df failure skips the space check", %{tmp_dir: dir} do
+    enc = write_encrypted_firmware(dir)
+
+    assert {:ok, dec_path} = NoDfSource.prepare(enc, dec_path: dec(dir), keys: [firmware_key()])
+    assert File.read!(dec_path) == plain_firmware()
+  end
+
+  test "tmp filling up while decrypting is :no_tmp_space", %{tmp_dir: dir} do
+    enc = write_encrypted_firmware(dir)
+
+    assert {:error, :no_tmp_space} =
+             NoDfSource.prepare(enc, dec_path: "/dev/full", keys: [firmware_key()])
   end
 
   test "sweep removes leftovers and ignores missing files", %{tmp_dir: dir} do

@@ -21,6 +21,10 @@ defmodule Platform.Tools.FwupTest do
     end
   end
 
+  defmodule FwupRaiseMock do
+    def cmd("sh", ["-c", _command]), do: raise("fwup crashed")
+  end
+
   defmodule KVMock do
     def get("nerves_fw_devpath"), do: "/dev/mmcblk0"
   end
@@ -31,6 +35,7 @@ defmodule Platform.Tools.FwupTest do
 
   rewire(Fwup, System: FwupOkMock, KV: KVMock, Runtime: RuntimeMock, as: OkFwup)
   rewire(Fwup, System: FwupFailMock, KV: KVMock, Runtime: RuntimeMock, as: FailFwup)
+  rewire(Fwup, System: FwupRaiseMock, KV: KVMock, Runtime: RuntimeMock, as: RaiseFwup)
 
   @moduletag :tmp_dir
 
@@ -72,6 +77,14 @@ defmodule Platform.Tools.FwupTest do
 
     assert {:error, {:unknown_key, "630dcd"}} = OkFwup.upgrade_from_file(enc)
     refute_received {:fwup, _}
+    refute File.exists?(enc)
+    refute File.exists?(Source.dec_path())
+  end
+
+  test "crash while upgrading still cleans up", %{tmp_dir: dir} do
+    enc = write_encrypted_firmware(dir)
+
+    assert_raise RuntimeError, "fwup crashed", fn -> RaiseFwup.upgrade_from_file(enc) end
     refute File.exists?(enc)
     refute File.exists?(Source.dec_path())
   end
