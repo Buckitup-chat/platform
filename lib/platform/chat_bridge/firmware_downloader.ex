@@ -43,12 +43,11 @@ defmodule Platform.ChatBridge.FirmwareDownloader do
 
   def firmware_path, do: @firmware_source_path
 
-  defp content_length(%{headers: headers}) do
-    headers
-    |> Enum.find_value(0, fn
-      {"content-length", value} -> String.to_integer(value)
-      _ -> false
-    end)
+  defp content_length(resp) do
+    case Req.Response.get_header(resp, "content-length") do
+      [value | _] -> String.to_integer(value)
+      [] -> 0
+    end
   end
 
   defp maybe_broadcast_progress(percent) do

@@ -16,7 +16,7 @@ defmodule PlatformTest.ChatBridge.GithubFirmwareUpgradeTest do
 
         resp = %Req.Response{
           status: 200,
-          headers: [{"content-length", "1000"}]
+          headers: %{"content-length" => ["1000"]}
         }
 
         chunks = [
