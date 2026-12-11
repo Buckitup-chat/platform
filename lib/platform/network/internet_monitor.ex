@@ -3,6 +3,12 @@ defmodule Platform.Network.InternetMonitor do
   Tells Chat whether the device has the internet.
 
   Online means that eth0 or wlan0 has the VintageNet connection `:internet`.
+  That is checked, not read from the link: `VintageNet.Connectivity.InternetChecker`
+  opens a TCP connection through the interface to one of the `:internet_host_list`
+  hosts (`config/platform/target.exs`), unless the app's own connections already
+  carry traffic beyond the LAN. It repeats this every 30 s. Three failures in a
+  row turn `:internet` into `:lan`, a link going down does it at once.
+
   The state is broadcast as `{:platform_response, {:internet, online?}}` at
   start and on each change. Nothing is debounced here: Chat does that. When
   Chat asks (`:internet_state`), `Platform.ChatBridge.Worker` answers with
