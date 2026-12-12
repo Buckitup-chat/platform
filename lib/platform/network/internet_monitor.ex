@@ -7,9 +7,11 @@ defmodule Platform.Network.InternetMonitor do
   `check_after` ms (15 s) for DHCP, then tries the public hosts in turn with
   `VintageNet.Connectivity.TCPPing`. The first host that answers or refuses
   means online. When none does, it tries again after each of `retry_after`
-  (10, 20, 40 and 80 s), then gives up and stays offline. While the link
-  stays up nothing is checked again. eth0 going down means offline at once
-  and cancels a pending check.
+  (10, 20, 40 and 80 s), then every `slow_retry_after` (15 min) until a host
+  answers: after a power outage the router's WAN can take longer than the
+  fast retries. Once online nothing is checked while the link stays up. eth0
+  going down means offline at once and cancels a pending or running check;
+  the next link up starts again from `check_after`.
 
   If the router loses its uplink while the cable stays plugged in, the device
   stays online until the link drops: online only means that Chat may try.
@@ -35,6 +37,7 @@ defmodule Platform.Network.InternetMonitor do
   @defaults [
     check_after: :timer.seconds(15),
     retry_after: [:timer.seconds(10), :timer.seconds(20), :timer.seconds(40), :timer.seconds(80)],
+    slow_retry_after: :timer.minutes(15),
     hosts: [
       # Cloudflare
       {{1, 1, 1, 1}, 443},
@@ -125,6 +128,7 @@ defmodule Platform.Network.InternetMonitor do
     %{state | timer: nil, check: check}
   end
 
+  # `retries` is the fast backoff left, then `:slow` for the periodic rechecks
   defp checked(state, online?) do
     case {online?, state.retries} do
       {true, _} ->
@@ -134,10 +138,16 @@ defmodule Platform.Network.InternetMonitor do
         %{state | retries: rest} |> schedule_check(delay)
 
       {false, []} ->
-        log(["no internet on ", @iface, ", not checking until the link comes up again"], :info)
-        state
+        log(["no internet on ", @iface, ", checking again every ", slow_minutes(state)], :info)
+        %{state | retries: :slow} |> schedule_check(state.opts.slow_retry_after)
+
+      {false, :slow} ->
+        state |> schedule_check(state.opts.slow_retry_after)
     end
   end
+
+  defp slow_minutes(state),
+    do: [state.opts.slow_retry_after |> div(60_000) |> to_string(), " min"]
 
   # A stale `{:check, ref}` still in the mailbox no longer matches `timer`
   defp cancel(state) do

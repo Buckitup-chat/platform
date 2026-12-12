@@ -11,6 +11,7 @@ defmodule PlatformTest.Network.InternetMonitorTest do
 
   @check_after 30
   @retry_after [20, 40]
+  @slow_retry_after 50
   @hosts [{1, 1, 1, 1}, {8, 8, 8, 8}, {9, 9, 9, 9}, {208, 67, 222, 222}]
 
   defmodule VintageNetMock do
@@ -40,7 +41,7 @@ defmodule PlatformTest.Network.InternetMonitorTest do
   end
 
   # Answers with the queued results, `{:error, :etimedout}` once they run out,
-  # and tells the test about each ping
+  # and tells the test about each ping. `:block` hangs the ping until killed.
   defmodule TCPPingMock do
     use Agent
 
@@ -54,9 +55,14 @@ defmodule PlatformTest.Network.InternetMonitorTest do
         {test, [result | rest]} -> {{test, result}, {test, rest}}
         {test, []} -> {{test, {:error, :etimedout}}, {test, []}}
       end)
-      |> then(fn {test, result} ->
-        send(test, {:ping, iface, host})
-        result
+      |> then(fn
+        {test, :block} ->
+          send(test, {:blocked, self()})
+          Process.sleep(:infinity)
+
+        {test, result} ->
+          send(test, {:ping, iface, host})
+          result
       end)
     end
   end
@@ -89,18 +95,44 @@ defmodule PlatformTest.Network.InternetMonitorTest do
     refute_receive {:ping, _, _}, 100
   end
 
-  test "no host answers: retries with backoff, then stays offline" do
+  test "no host answers: retries with backoff, then rechecks slowly until one does" do
+    fast_checks = length(@retry_after) + 1
+    timeouts = List.duplicate({:error, :etimedout}, (fast_checks + 1) * length(@hosts))
+    TCPPingMock.answer(timeouts ++ [:ok])
     VintageNetMock.link("eth0", true)
     start_monitor()
     assert_receive {:platform_response, {:internet, false}}
 
-    for _check <- 1..(length(@retry_after) + 1),
-        host <- @hosts,
-        do: assert_receive({:ping, "eth0", {^host, 443}}, 200)
-
-    refute_receive {:ping, _, _}, 100
-    refute_receive {:platform_response, {:internet, _}}
+    for _check <- 1..(fast_checks + 1), do: assert_hosts_pinged()
     refute RewiredMonitor.online?()
+
+    assert_receive {:ping, "eth0", {{1, 1, 1, 1}, 443}}, @slow_retry_after * 2
+    assert_receive {:platform_response, {:internet, true}}
+    refute_receive {:ping, _, _}, @slow_retry_after * 2
+  end
+
+  test "link down during the slow wait cancels it" do
+    VintageNetMock.link("eth0", true)
+    start_monitor(slow_retry_after: 300)
+    for _check <- 1..(length(@retry_after) + 1), do: assert_hosts_pinged()
+
+    VintageNetMock.link("eth0", false)
+
+    refute_receive {:ping, _, _}, 400
+    refute RewiredMonitor.online?()
+  end
+
+  test "link down kills a check that is already running" do
+    TCPPingMock.answer([:block])
+    VintageNetMock.link("eth0", true)
+    monitor = start_monitor()
+    assert_receive {:blocked, ping}, 200
+
+    VintageNetMock.link("eth0", false)
+    :sys.get_state(monitor)
+
+    refute Process.alive?(ping)
+    refute_receive {:platform_response, {:internet, true}}, 100
   end
 
   test "link down: offline at once, the pending check is cancelled" do
@@ -138,7 +170,13 @@ defmodule PlatformTest.Network.InternetMonitorTest do
     end
   end
 
-  defp start_monitor do
-    start_supervised!({RewiredMonitor, check_after: @check_after, retry_after: @retry_after})
+  defp start_monitor(opts \\ []) do
+    [check_after: @check_after, retry_after: @retry_after, slow_retry_after: @slow_retry_after]
+    |> Keyword.merge(opts)
+    |> then(&start_supervised!({RewiredMonitor, &1}))
+  end
+
+  defp assert_hosts_pinged do
+    for host <- @hosts, do: assert_receive({:ping, "eth0", {^host, 443}}, 200)
   end
 end
