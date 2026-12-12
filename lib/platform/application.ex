@@ -165,6 +165,7 @@ defmodule Platform.Application do
              end
            end},
           Platform.Network.IptablesMonitor,
+          Platform.Network.InternetMonitor,
           Platform.Network.TurnRelay,
           Chat.TimeKeeper,
           Platform.Storage.DriveIndication,

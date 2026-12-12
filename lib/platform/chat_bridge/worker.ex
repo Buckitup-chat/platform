@@ -67,6 +67,9 @@ defmodule Platform.ChatBridge.Worker do
       {:lan_ip_and_mask, pid} ->
         {:to, pid, {:range, {Lan.get_ip_address(), Lan.get_ip_mask()}}}
 
+      :internet_state ->
+        Logic.get_internet_state()
+
       :get_device_log ->
         Logic.get_device_log()
 

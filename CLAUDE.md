@@ -79,7 +79,7 @@ The `Platform` module provides helpers for building staged supervision trees:
 `Platform.ChatBridge.Worker` communicates with the `chat` app via Phoenix PubSub:
 - Listens on `chat->platform` topic
 - Responds on `platform->chat` topic
-- Handles: WiFi settings, LAN configuration, firmware upgrades, sensor connections
+- Handles: WiFi settings, LAN configuration, internet state (`Platform.Network.InternetMonitor` also pushes its changes), firmware upgrades, sensor connections
 
 ### Storage/Database Layer
 

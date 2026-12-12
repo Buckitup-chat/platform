@@ -10,6 +10,12 @@ defmodule Platform.ChatBridge.Logic do
   alias Platform.Sensor.Weigh
   alias Platform.UsbDrives.Drive
 
+  if :host == Application.compile_env(:platform, :target) do
+    @internet_monitor Platform.Emulator.InternetMonitor
+  else
+    @internet_monitor Platform.Network.InternetMonitor
+  end
+
   def get_wifi_settings do
     Wifi.get_wifi_settings()
     |> mark(:wifi_settings)
@@ -45,6 +51,8 @@ defmodule Platform.ChatBridge.Logic do
   rescue
     _ -> error(:updating_lan_profile)
   end
+
+  def get_internet_state, do: @internet_monitor.online?() |> mark(:internet)
 
   def get_device_log do
     ram_log =
