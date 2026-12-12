@@ -2,12 +2,20 @@ defmodule Platform.Network.InternetMonitor do
   @moduledoc """
   Tells Chat whether the device has the internet.
 
-  Online means that eth0 or wlan0 has the VintageNet connection `:internet`.
-  That is checked, not read from the link: `VintageNet.Connectivity.InternetChecker`
-  opens a TCP connection through the interface to one of the `:internet_host_list`
-  hosts (`config/platform/target.exs`), unless the app's own connections already
-  carry traffic beyond the LAN. It repeats this every 30 s. Three failures in a
-  row turn `:internet` into `:lan`, a link going down does it at once.
+  Checked once per link, on `eth0` only (`wlan0` is our access point, without
+  a gateway). When eth0's `lower_up` becomes true, the monitor waits
+  `check_after` ms (15 s) for DHCP, then tries the public hosts in turn with
+  `VintageNet.Connectivity.TCPPing`. The first host that answers or refuses
+  means online. When none does, it tries again after each of `retry_after`
+  (10, 20, 40 and 80 s), then gives up and stays offline. While the link
+  stays up nothing is checked again. eth0 going down means offline at once
+  and cancels a pending check.
+
+  If the router loses its uplink while the cable stays plugged in, the device
+  stays online until the link drops: online only means that Chat may try.
+
+  VintageNet's own `connection` is not used: its `InternetChecker` probes every
+  30 s, which is too much.
 
   The state is broadcast as `{:platform_response, {:internet, online?}}` at
   start and on each change. Nothing is debounced here: Chat does that. When
@@ -19,43 +27,133 @@ defmodule Platform.Network.InternetMonitor do
   use Toolbox.OriginLog
 
   alias Platform.ChatBridge
+  alias VintageNet.Connectivity.TCPPing
 
-  @ifaces ["eth0", "wlan0"]
+  @iface "eth0"
+  @lower_up ["interface", @iface, "lower_up"]
 
-  def start_link(_opts) do
-    GenServer.start_link(__MODULE__, nil, name: __MODULE__)
+  @defaults [
+    check_after: :timer.seconds(15),
+    retry_after: [:timer.seconds(10), :timer.seconds(20), :timer.seconds(40), :timer.seconds(80)],
+    hosts: [
+      # Cloudflare
+      {{1, 1, 1, 1}, 443},
+      # Google
+      {{8, 8, 8, 8}, 443},
+      # Quad9
+      {{9, 9, 9, 9}, 443},
+      # OpenDNS
+      {{208, 67, 222, 222}, 443}
+    ]
+  ]
+
+  def start_link(opts \\ []) do
+    GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
   end
 
-  def online?, do: Enum.any?(@ifaces, &(connection(&1) == :internet))
+  def online?(server \\ __MODULE__), do: GenServer.call(server, :online?)
 
   @impl true
-  def init(_) do
-    Enum.each(@ifaces, &VintageNet.subscribe(["interface", &1, "connection"]))
+  def init(opts) do
+    opts =
+      @defaults
+      |> Keyword.merge(Application.get_env(:platform, __MODULE__, []))
+      |> Keyword.merge(opts)
+      |> Map.new()
 
-    {:ok, %{online: nil}, {:continue, :announce}}
+    VintageNet.subscribe(@lower_up)
+    state = %{opts: opts, online: false, timer: nil, check: nil, retries: opts.retry_after}
+
+    {:ok, state, {:continue, :start}}
   end
 
   @impl true
-  def handle_continue(:announce, state), do: {:noreply, announce_change(state)}
+  def handle_continue(:start, state) do
+    ChatBridge.notify({:internet, false})
 
-  # The event only says that something changed: the state is read anew, so a
-  # queued stale event never overrides a newer answer of `online?/0`
-  @impl true
-  def handle_info({VintageNet, ["interface", _iface, "connection"], _old, _new, _meta}, state) do
-    {:noreply, announce_change(state)}
+    state
+    |> link_changed(VintageNet.get(@lower_up) == true)
+    |> noreply()
   end
 
-  defp announce_change(%{online: known} = state) do
-    case online?() do
-      ^known ->
-        state
+  @impl true
+  def handle_call(:online?, _from, state), do: {:reply, state.online, state}
 
-      online ->
-        log(["internet: ", inspect(online)], :info)
-        ChatBridge.notify({:internet, online})
-        %{state | online: online}
+  @impl true
+  def handle_info(message, state) do
+    case message do
+      {VintageNet, @lower_up, _old, up?, _meta} ->
+        state |> link_changed(up? == true) |> noreply()
+
+      {:check, ref} when ref == state.timer ->
+        state |> start_check() |> noreply()
+
+      {ref, online?} when is_struct(state.check, Task) and ref == state.check.ref ->
+        Process.demonitor(ref, [:flush])
+        %{state | check: nil} |> checked(online?) |> noreply()
+
+      _ ->
+        noreply(state)
     end
   end
 
-  defp connection(iface), do: VintageNet.get(["interface", iface, "connection"])
+  # A repeated `lower_up` true while a check is pending or done changes nothing
+  defp link_changed(state, up?) do
+    cond do
+      up? and is_nil(state.timer) and is_nil(state.check) and not state.online ->
+        state |> schedule_check(state.opts.check_after)
+
+      up? ->
+        state
+
+      true ->
+        state |> cancel() |> set_online(false)
+    end
+  end
+
+  defp schedule_check(state, delay) do
+    ref = make_ref()
+    Process.send_after(self(), {:check, ref}, delay)
+
+    %{state | timer: ref}
+  end
+
+  defp start_check(state) do
+    hosts = state.opts.hosts
+    check = Task.async(fn -> Enum.any?(hosts, &(TCPPing.ping(@iface, &1) == :ok)) end)
+
+    %{state | timer: nil, check: check}
+  end
+
+  defp checked(state, online?) do
+    case {online?, state.retries} do
+      {true, _} ->
+        state |> set_online(true)
+
+      {false, [delay | rest]} ->
+        %{state | retries: rest} |> schedule_check(delay)
+
+      {false, []} ->
+        log(["no internet on ", @iface, ", not checking until the link comes up again"], :info)
+        state
+    end
+  end
+
+  # A stale `{:check, ref}` still in the mailbox no longer matches `timer`
+  defp cancel(state) do
+    if state.check, do: Task.shutdown(state.check, :brutal_kill)
+
+    %{state | timer: nil, check: nil, retries: state.opts.retry_after}
+  end
+
+  defp set_online(state, online) do
+    if online != state.online do
+      log(["internet: ", inspect(online)], :info)
+      ChatBridge.notify({:internet, online})
+    end
+
+    %{state | online: online}
+  end
+
+  defp noreply(state), do: {:noreply, state}
 end

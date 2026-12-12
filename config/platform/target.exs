@@ -151,19 +151,7 @@ config :vintage_net,
   regulatory_domain: "00",
   # Uncomment following to disable config change persistance. It need to be commented to allow wifi modification
   # persistence: VintageNet.Persistence.Null,
-  # An interface is `:internet` only while one of these answers, see
-  # `Platform.Network.InternetMonitor`. Public resolvers, on the port that
-  # networks rarely block. Never an address of the device itself.
-  internet_host_list: [
-    # Cloudflare
-    {{1, 1, 1, 1}, 443},
-    # Google
-    {{8, 8, 8, 8}, 443},
-    # Quad9
-    {{9, 9, 9, 9}, 443},
-    # OpenDNS
-    {{208, 67, 222, 222}, 443}
-  ],
+  internet_host_list: [{"192.168.25.1", 80}],
   additional_name_servers: [],
   config: [
     {"eth0", lan_as_internet_replacement},

@@ -5,10 +5,13 @@ defmodule PlatformTest.Network.InternetMonitorTest do
 
   alias Phoenix.PubSub
   alias Platform.ChatBridge.Worker
-  alias Platform.Network.InternetMonitor
 
   @incoming_topic Application.compile_env!(:chat, :topic_to_platform)
   @outgoing_topic Application.compile_env!(:chat, :topic_from_platform)
+
+  @check_after 30
+  @retry_after [20, 40]
+  @hosts [{1, 1, 1, 1}, {8, 8, 8, 8}, {9, 9, 9, 9}, {208, 67, 222, 222}]
 
   defmodule VintageNetMock do
     use Agent
@@ -22,58 +25,105 @@ defmodule PlatformTest.Network.InternetMonitorTest do
 
     def get(property), do: Agent.get(__MODULE__, fn {values, _} -> values[property] end)
 
-    def set(iface, connection) do
-      property = ["interface", iface, "connection"]
+    def link(iface, up?) do
+      property = ["interface", iface, "lower_up"]
 
       __MODULE__
       |> Agent.get_and_update(fn {values, subs} ->
-        {{values[property], subs}, {Map.put(values, property, connection), subs}}
+        {{values[property], subs}, {Map.put(values, property, up?), subs}}
       end)
       |> then(fn {old, subs} ->
-        for {^property, pid} <- subs, do: send(pid, {__MODULE__, property, old, connection, %{}})
+        # Rewire renames `VintageNet` in the monitor's pattern to this module
+        for {^property, pid} <- subs, do: send(pid, {__MODULE__, property, old, up?, %{}})
       end)
     end
   end
 
-  rewire(InternetMonitor, VintageNet: VintageNetMock, as: RewiredMonitor)
+  # Answers with the queued results, `{:error, :etimedout}` once they run out,
+  # and tells the test about each ping
+  defmodule TCPPingMock do
+    use Agent
+
+    def start_link(test), do: Agent.start_link(fn -> {test, []} end, name: __MODULE__)
+
+    def answer(results), do: Agent.update(__MODULE__, fn {test, _} -> {test, results} end)
+
+    def ping(iface, host) do
+      __MODULE__
+      |> Agent.get_and_update(fn
+        {test, [result | rest]} -> {{test, result}, {test, rest}}
+        {test, []} -> {{test, {:error, :etimedout}}, {test, []}}
+      end)
+      |> then(fn {test, result} ->
+        send(test, {:ping, iface, host})
+        result
+      end)
+    end
+  end
+
+  rewire(Platform.Network.InternetMonitor,
+    VintageNet: VintageNetMock,
+    TCPPing: TCPPingMock,
+    as: RewiredMonitor
+  )
 
   setup do
     start_supervised!(VintageNetMock)
+    start_supervised!({TCPPingMock, self()})
     PubSub.subscribe(Chat.PubSub, @outgoing_topic)
   end
 
-  test "announces the state at start" do
-    VintageNetMock.set("wlan0", :internet)
-    start_supervised!(RewiredMonitor)
-
-    assert_receive {:platform_response, {:internet, true}}
-    refute_receive {:platform_response, {:internet, _}}
-  end
-
-  test "gaining the internet is announced once" do
-    start_supervised!(RewiredMonitor)
+  test "link up: checks after a delay, the first host that answers means online" do
+    start_monitor()
     assert_receive {:platform_response, {:internet, false}}
 
-    VintageNetMock.set("eth0", :lan)
-    VintageNetMock.set("eth0", :internet)
+    TCPPingMock.answer([{:error, :etimedout}, :ok])
+    VintageNetMock.link("eth0", true)
+
+    refute_receive {:ping, _, _}, @check_after - 10
+    assert_receive {:ping, "eth0", {{1, 1, 1, 1}, 443}}, 100
+    assert_receive {:ping, "eth0", {{8, 8, 8, 8}, 443}}
     assert_receive {:platform_response, {:internet, true}}
-
-    VintageNetMock.set("wlan0", :internet)
-    refute_receive {:platform_response, {:internet, _}}
-  end
-
-  test "only losing the last interface with the internet is announced" do
-    VintageNetMock.set("eth0", :internet)
-    VintageNetMock.set("wlan0", :internet)
-    start_supervised!(RewiredMonitor)
-    assert_receive {:platform_response, {:internet, true}}
-
-    VintageNetMock.set("eth0", :disconnected)
-    refute_receive {:platform_response, {:internet, _}}
     assert RewiredMonitor.online?()
 
-    VintageNetMock.set("wlan0", :lan)
+    refute_receive {:ping, _, _}, 100
+  end
+
+  test "no host answers: retries with backoff, then stays offline" do
+    VintageNetMock.link("eth0", true)
+    start_monitor()
     assert_receive {:platform_response, {:internet, false}}
+
+    for _check <- 1..(length(@retry_after) + 1),
+        host <- @hosts,
+        do: assert_receive({:ping, "eth0", {^host, 443}}, 200)
+
+    refute_receive {:ping, _, _}, 100
+    refute_receive {:platform_response, {:internet, _}}
+    refute RewiredMonitor.online?()
+  end
+
+  test "link down: offline at once, the pending check is cancelled" do
+    VintageNetMock.link("eth0", true)
+    TCPPingMock.answer([:ok])
+    start_monitor()
+    assert_receive {:platform_response, {:internet, true}}, 200
+    assert_receive {:ping, "eth0", _}
+
+    VintageNetMock.link("eth0", false)
+    assert_receive {:platform_response, {:internet, false}}
+    refute RewiredMonitor.online?()
+
+    VintageNetMock.link("eth0", true)
+    VintageNetMock.link("eth0", false)
+    refute_receive {:ping, _, _}, @check_after * 2
+  end
+
+  test "wlan0 is never checked" do
+    start_monitor()
+    VintageNetMock.link("wlan0", true)
+
+    refute_receive {:ping, _, _}, @check_after * 2
     refute RewiredMonitor.online?()
   end
 
@@ -86,5 +136,9 @@ defmodule PlatformTest.Network.InternetMonitorTest do
       PubSub.broadcast(Chat.PubSub, @incoming_topic, :internet_state)
       assert_receive {:platform_response, {:internet, true}}
     end
+  end
+
+  defp start_monitor do
+    start_supervised!({RewiredMonitor, check_after: @check_after, retry_after: @retry_after})
   end
 end
