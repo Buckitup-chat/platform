@@ -41,7 +41,7 @@ keys =
   ]
   |> Enum.filter(&File.exists?/1)
 
-if keys == [],
+if keys == [] and System.get_env("NERVES_AUTHORIZED_KEYS") == nil,
   do:
     Mix.raise("""
     No SSH public keys found in ~/.ssh. An ssh authorized key is needed to
@@ -49,8 +49,59 @@ if keys == [],
     See your project's config.exs for this error message.
     """)
 
+# NERVES_AUTHORIZED_KEYS: an authorized_keys file whose keys are added too.
+extra_keys =
+  case System.get_env("NERVES_AUTHORIZED_KEYS") do
+    nil ->
+      []
+
+    path ->
+      path
+      |> File.read!()
+      |> String.split("\n", trim: true)
+      |> Enum.reject(&String.starts_with?(&1, "#"))
+  end
+
 config :nerves_ssh,
-  authorized_keys: Enum.map(keys, &File.read!/1)
+  authorized_keys: Enum.map(keys, &File.read!/1) ++ extra_keys
+
+#############################
+##
+## Venue mode (lib/platform/venue.ex, venue/README.md)
+##
+#############################
+# VENUE_SETTINGS names the venue's settings file (KEY=value lines, as
+# captive-mvp's config.env): Wi-Fi name, password and country, the address on
+# the Wi-Fi and the BuckitUp domain are taken from it at build time.
+venue =
+  case System.get_env("VENUE_SETTINGS") do
+    nil ->
+      nil
+
+    path ->
+      path
+      |> File.read!()
+      |> String.split("\n")
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == "" or String.starts_with?(&1, "#") or not String.contains?(&1, "=")))
+      |> Map.new(fn line ->
+        [key, value] = String.split(line, "=", parts: 2)
+        value = String.trim(value)
+
+        value =
+          case value do
+            <<q, rest::binary>> when q in [?", ?'] and byte_size(rest) > 0 ->
+              if String.ends_with?(rest, <<q>>),
+                do: String.slice(rest, 0..-2//1),
+                else: value
+
+            _ ->
+              value |> String.split(" #", parts: 2) |> hd() |> String.trim()
+          end
+
+        {String.trim(key), value}
+      end)
+  end
 
 #############################
 ##
@@ -60,6 +111,7 @@ config :nerves_ssh,
 domain =
   cond do
     domain = System.get_env("DOMAIN") -> domain
+    venue && venue["BUCKITUP_DOMAIN"] not in [nil, ""] -> venue["BUCKITUP_DOMAIN"]
     true -> "demo.buckitup.org"
   end
 
@@ -82,6 +134,14 @@ cert_present? =
   |> Enum.map(&Path.join([cert_src_dir, &1]))
   |> Enum.all?(&File.exists?/1)
 
+if venue do
+  # Platform.Venue.FrontDoor serves 443 and calls the endpoint in-process;
+  # the portal has port 80. The endpoint's own listener stays on loopback.
+  config :chat, ChatWeb.Endpoint,
+    url: [host: domain, scheme: "https", port: 443],
+    http: [ip: {127, 0, 0, 1}, port: 4000],
+    check_origin: ["//#{domain}"]
+else
 if cert_present? do
   File.mkdir_p!(cert_deploy_dir)
 
@@ -106,6 +166,7 @@ else
     http: [ip: {0, 0, 0, 0}, port: 80],
     url: [host: domain, scheme: "http"],
     check_origin: false
+end
 end
 
 config :chat, :domain, domain
@@ -147,48 +208,109 @@ config :platform, :lan_profiles,
   internet: lan_as_dhcp_client,
   no_internet: lan_as_internet_replacement
 
+wlan_as_access_point = %{
+  type: VintageNetWiFi,
+  dhcpd: %{
+    start: {192, 168, 25, 10},
+    end: {192, 168, 25, 250},
+    options: %{
+      dns: [{192, 168, 25, 1}],
+      subnet: {255, 255, 255, 0},
+      router: [{192, 168, 25, 1}],
+      domain: domain,
+      search: [domain]
+    }
+  },
+  ipv4: %{
+    address: {192, 168, 25, 1},
+    method: :static,
+    prefix_length: 24,
+    name_servers: [{192, 168, 25, 1}]
+  },
+  vintage_net_wifi: %{
+    networks: [
+      %{
+        key_mgmt: :wpa_psk,
+        mode: :ap,
+        psk: "buckitup",
+        ssid: "BuckitUp.app",
+        proto: "RSN",
+        pairwise: "CCMP",
+        group: "CCMP"
+      }
+    ]
+  }
+}
+
+# A venue's Wi-Fi: its name, password (empty: an open network, the portal is
+# the gate) and address; eth0 takes the venue's internet by DHCP.
+{eth0_config, wlan0_config, regulatory_domain, ap_address} =
+  if venue do
+    ap_string = if venue["AP_ADDRESS"] in [nil, ""], do: "192.168.50.1", else: venue["AP_ADDRESS"]
+    {:ok, {a, b, c, _} = ap} = ap_string |> to_charlist() |> :inet.parse_ipv4_address()
+
+    network =
+      case Map.get(venue, "WIFI_PASSWORD", "") do
+        "" ->
+          %{mode: :ap, ssid: Map.fetch!(venue, "SSID"), key_mgmt: :none}
+
+        psk ->
+          %{
+            mode: :ap,
+            ssid: Map.fetch!(venue, "SSID"),
+            key_mgmt: :wpa_psk,
+            psk: psk,
+            proto: "RSN",
+            pairwise: "CCMP",
+            group: "CCMP"
+          }
+      end
+
+    wlan = %{
+      wlan_as_access_point
+      | dhcpd: %{
+          start: {a, b, c, 10},
+          end: {a, b, c, 250},
+          options: %{
+            dns: [ap],
+            subnet: {255, 255, 255, 0},
+            router: [ap],
+            domain: domain,
+            search: [domain]
+          }
+        },
+        ipv4: %{address: ap, method: :static, prefix_length: 24, name_servers: [ap]},
+        vintage_net_wifi: %{networks: [network]}
+    }
+
+    {lan_as_dhcp_client, wlan, Map.get(venue, "COUNTRY", "00"), ap}
+  else
+    {lan_as_internet_replacement, wlan_as_access_point, "00", {192, 168, 25, 1}}
+  end
+
+config :platform, :ap_address, ap_address
+
+if venue do
+  config :platform, :venue,
+    domain: domain,
+    wlan: "wlan0",
+    ap_address: ap_address,
+    state_dir: "/root/venue",
+    # Files the build puts into the firmware (VENUE_OVERLAY, venue/build-firmware.sh)
+    settings_file: "/etc/venue/venue.env",
+    password_file: "/etc/venue/admin_password",
+    baked_tls_dir: "/etc/venue/tls"
+end
+
 config :vintage_net,
-  regulatory_domain: "00",
+  regulatory_domain: regulatory_domain,
   # Uncomment following to disable config change persistance. It need to be commented to allow wifi modification
   # persistence: VintageNet.Persistence.Null,
-  internet_host_list: [{"192.168.25.1", 80}],
+  internet_host_list: [{ap_address |> :inet.ntoa() |> to_string(), 80}],
   additional_name_servers: [],
   config: [
-    {"eth0", lan_as_internet_replacement},
-    {"wlan0",
-     %{
-       type: VintageNetWiFi,
-       dhcpd: %{
-         start: {192, 168, 25, 10},
-         end: {192, 168, 25, 250},
-         options: %{
-           dns: [{192, 168, 25, 1}],
-           subnet: {255, 255, 255, 0},
-           router: [{192, 168, 25, 1}],
-           domain: domain,
-           search: [domain]
-         }
-       },
-       ipv4: %{
-         address: {192, 168, 25, 1},
-         method: :static,
-         prefix_length: 24,
-         name_servers: [{192, 168, 25, 1}]
-       },
-       vintage_net_wifi: %{
-         networks: [
-           %{
-             key_mgmt: :wpa_psk,
-             mode: :ap,
-             psk: "buckitup",
-             ssid: "BuckitUp.app",
-             proto: "RSN",
-             pairwise: "CCMP",
-             group: "CCMP"
-           }
-         ]
-       }
-     }},
+    {"eth0", eth0_config},
+    {"wlan0", wlan0_config},
     {"usb0",
      %{
        type: VintageNetDirect,
@@ -258,8 +380,10 @@ config :chat, ChatWeb.Endpoint,
   # http: [port: {:system, "PORT"}],
   #  http: [port: 80],
   # url: [host: System.get_env("APP_NAME") <> ".gigalixirapp.com", port: 443]
-  secret_key_base: "HEY05EB1dFVSu6KykKHuS4rQPQzSHv4F7mGVB/gnDLrIu75wE/ytBXy2TaL3A6RA",
-  # secret_key_base: Map.fetch!(System.get_env(), "SECRET_KEY_BASE"),
+  # A build for a real device sets its own SECRET_KEY_BASE: the fallback is public.
+  secret_key_base:
+    System.get_env("SECRET_KEY_BASE") ||
+      "HEY05EB1dFVSu6KykKHuS4rQPQzSHv4F7mGVB/gnDLrIu75wE/ytBXy2TaL3A6RA",
   server: true,
   code_reloader: false
 

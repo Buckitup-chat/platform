@@ -52,7 +52,7 @@ defmodule Platform.Storage.MainPlan do
     {:ok, runner} = start_plan(:main_attach, internal, main)
     schedule_check()
 
-    %{internal: internal, main: main, runner: runner, attached?: false}
+    %{device: device, internal: internal, main: main, runner: runner, attached?: false}
   end
 
   @impl GracefulGenServer
@@ -79,8 +79,17 @@ defmodule Platform.Storage.MainPlan do
   def on_msg(_msg, state), do: {:noreply, state}
 
   @impl GracefulGenServer
-  def on_exit(reason, %{internal: internal, main: main, runner: runner}) do
+  def on_exit(reason, %{device: device, internal: internal, main: main, runner: runner}) do
     log("eject #{inspect(reason)}", :warning)
+
+    # A pulled drive: nothing flows from it any more, and stopping its links
+    # waits on a database that is gone for longer than this exit may take
+    # (the supervisor kills it first). Internal becomes the Default up front.
+    unless File.exists?(Path.join("/dev", device)) do
+      log("drive gone, internal is the Default", :warning)
+      switch_default(internal)
+    end
+
     stop(runner)
 
     {:ok, eject} = start_plan(:main_eject, internal, main)

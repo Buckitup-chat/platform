@@ -29,7 +29,8 @@ keys =
   |> Path.join(".ssh/id_{rsa,ecdsa,ed25519}.pub")
   |> Path.wildcard()
 
-if keys == [],
+# config/platform/target.exs adds NERVES_AUTHORIZED_KEYS and sets the final keys.
+if keys == [] and System.get_env("NERVES_AUTHORIZED_KEYS") == nil,
   do:
     Mix.raise("""
     No SSH public keys found in ~/.ssh. An ssh authorized key is needed to

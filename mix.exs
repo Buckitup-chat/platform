@@ -126,6 +126,11 @@ defmodule Platform.MixProject do
         {:circuits_gpio, "~> 2.0 or ~> 1.0"},
         {:muontrap, "~> 1.0"},
         {:req, "~> 0.5"},
+        # Venue mode (lib/platform/venue): portal, HTTPS front door, ACME client
+        {:bandit, "~> 1.6"},
+        {:plug, "~> 1.16"},
+        {:jason, "~> 1.4"},
+        {:x509, "~> 0.9"},
         ### project deps
         {:toolbox, github: "Buckitup-chat/toolbox", targets: [:host | @all_targets]},
         {:chat,

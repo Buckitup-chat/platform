@@ -173,7 +173,11 @@ defmodule Platform.Application do
           Platform.App.DatabaseSupervisor,
           Platform.Storage.BootWatchdog,
           Platform.App.ZeroTierSupervisor
-        ]
+        ] ++ venue_children()
+    end
+
+    defp venue_children do
+      if Platform.Venue.enabled?(), do: [Platform.Venue], else: []
     end
   end
 end
