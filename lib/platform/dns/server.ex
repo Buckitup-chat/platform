@@ -46,6 +46,8 @@ defmodule Platform.Dns.Server do
   end
 
   @domain Application.compile_env(:chat, :domain) |> to_charlist()
+  # The device's address on its Wi-Fi; venue builds may move it (config/platform/target.exs).
+  @ap_address Application.compile_env(:platform, :ap_address, {192, 168, 25, 1})
 
   defp inject_known_or_proxy_request(record, _) do
     query = hd(record.qdlist)
@@ -58,7 +60,7 @@ defmodule Platform.Dns.Server do
             class: query.class,
             type: query.type,
             ttl: 10,
-            data: {192, 168, 25, 1}
+            data: @ap_address
           }
         ]
 
@@ -69,7 +71,7 @@ defmodule Platform.Dns.Server do
             class: query.class,
             type: query.type,
             ttl: 10,
-            data: {192, 168, 25, 1}
+            data: @ap_address
           }
         ]
 
